@@ -8,7 +8,9 @@
 pub mod client;
 pub mod error;
 pub mod hash;
+pub mod installer;
 pub mod path;
+pub mod sync;
 pub mod wireless;
 
 pub use client::{
@@ -18,7 +20,16 @@ pub use client::{
 };
 pub use error::{AdbError, AdbPathError, Result};
 pub use hash::{sha256_hex_bytes, sha256_hex_file, verify_file_sha256};
+pub use installer::{
+    validate_archive_entry_path, verify_pinned_archive, PINNED_PLATFORM_TOOLS_VERSION,
+    PINNED_WINDOWS_PLATFORM_TOOLS_URL,
+};
 pub use path::{safe_destination_path, sanitize_remote_filename};
+pub use sync::{
+    install_apk_safe, next_non_colliding_path, validate_apk_install_path, AdbSyncSession,
+    RemoteFileEntry, RemoteStat, DEFAULT_ADB_DAEMON_PORT, DEFAULT_PULL_FOLDERS,
+    DEFAULT_RECENT_FILES_LIMIT, MAX_SYNC_CHUNK_BYTES,
+};
 pub use wireless::{
     audit_adbkey_permissions, connect_wireless_verified, disconnect_wireless, pair_wireless_tls,
     parse_mdns_services_output, validate_wireless_endpoint, MdnsEndpoint,

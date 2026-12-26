@@ -30,16 +30,44 @@ impl std::error::Error for AdbPathError {}
 pub enum AdbError {
     Io(std::io::Error),
     NotFound,
-    InvalidAdbPath { path: PathBuf, reason: String },
-    UnsupportedVersion { found: String, minimum_major: u32 },
-    UdevPermissionDenied { transport_serial: String },
-    CommandFailed { args: Vec<String>, stderr: String },
-    DigestMismatch { expected: String, actual: String },
+    InvalidAdbPath {
+        path: PathBuf,
+        reason: String,
+    },
+    UnsupportedVersion {
+        found: String,
+        minimum_major: u32,
+    },
+    UdevPermissionDenied {
+        transport_serial: String,
+    },
+    CommandFailed {
+        args: Vec<String>,
+        stderr: String,
+    },
+    DigestMismatch {
+        expected: String,
+        actual: String,
+    },
     InvalidSerial(String),
-    SerialMismatch { expected: String, actual: String },
+    SerialMismatch {
+        expected: String,
+        actual: String,
+    },
     InvalidWirelessEndpoint(String),
     PairingFailed(String),
-    InsecureAdbKeyPermissions { path: PathBuf, mode: u32 },
+    InsecureAdbKeyPermissions {
+        path: PathBuf,
+        mode: u32,
+    },
+    InsufficientDiskSpace {
+        required_bytes: u64,
+        available_bytes: u64,
+    },
+    TransferCancelled,
+    SyncProtocol(String),
+    InvalidApkPath(String),
+    ZipSlipRejected(String),
     Path(AdbPathError),
 }
 
@@ -83,6 +111,19 @@ impl fmt::Display for AdbError {
                 path.display(),
                 mode
             ),
+            Self::InsufficientDiskSpace {
+                required_bytes,
+                available_bytes,
+            } => write!(
+                f,
+                "insufficient disk space: need {required_bytes} bytes (including 200 MiB headroom), available {available_bytes}"
+            ),
+            Self::TransferCancelled => f.write_str("file transfer cancelled by user"),
+            Self::SyncProtocol(msg) => write!(f, "adb sync protocol error: {msg}"),
+            Self::InvalidApkPath(msg) => write!(f, "unsafe or invalid APK path: {msg}"),
+            Self::ZipSlipRejected(entry) => {
+                write!(f, "Zip-Slip archive entry rejected: {entry:?}")
+            }
             Self::Path(err) => write!(f, "unsafe path: {err}"),
         }
     }
