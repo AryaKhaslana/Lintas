@@ -1,0 +1,12 @@
+[package]
+name = "lintas-scrcpy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lintas-core.workspace = true
+
+[lints]
+workspace = true

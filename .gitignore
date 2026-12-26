@@ -1,0 +1,12 @@
+/target/
+/.cargo-home/
+**/*.rs.bk
+*.pdb
+*.lintas.part
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+.DS_Store
+Thumbs.db

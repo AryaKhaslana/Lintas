@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lintas-core",
+    "crates/lintas-adb",
+    "crates/lintas-scrcpy",
+    "crates/lintas-storage",
+    "crates/lintas-platform",
+    "crates/lintas-media-ffi",
+    "crates/lintas-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/AryaKhaslana/Lintas"
+rust-version = "1.80"
+
+[workspace.dependencies]
+zeroize = { version = "1.8", features = ["zeroize_derive"] }
+lintas-core = { path = "crates/lintas-core" }
+lintas-adb = { path = "crates/lintas-adb" }
+lintas-scrcpy = { path = "crates/lintas-scrcpy" }
+lintas-storage = { path = "crates/lintas-storage" }
+lintas-platform = { path = "crates/lintas-platform" }
+lintas-media-ffi = { path = "crates/lintas-media-ffi" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = "warn"

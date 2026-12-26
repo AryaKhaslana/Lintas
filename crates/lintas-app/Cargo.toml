@@ -1,0 +1,21 @@
+[package]
+name = "lintas-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "lintas"
+path = "src/main.rs"
+
+[dependencies]
+lintas-core.workspace = true
+lintas-adb.workspace = true
+lintas-scrcpy.workspace = true
+lintas-storage.workspace = true
+lintas-platform.workspace = true
+lintas-media-ffi.workspace = true
+
+[lints]
+workspace = true
