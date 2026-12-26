@@ -1,5 +1,5 @@
 use lintas_adb::{
-    validate_apk_install_path, validate_archive_entry_path, AdbError, AdbPathError, AdbSyncSession,
+    validate_apk_install_path, validate_archive_entry_path, AdbError, AdbSyncSession,
 };
 use lintas_core::MIN_DISK_HEADROOM_BYTES;
 use std::fs;
@@ -208,6 +208,7 @@ fn rejects_zip_slip_entries_and_apk_flag_injection() {
     // Symlink APK rejection (Unix)
     #[cfg(unix)]
     {
+        use lintas_adb::AdbPathError;
         use std::os::unix::fs::symlink;
         let real_apk = tmp_dir.join("legit.apk");
         let link_apk = tmp_dir.join("link.apk");
