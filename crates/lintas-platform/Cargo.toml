@@ -8,5 +8,8 @@ repository.workspace = true
 [dependencies]
 lintas-core.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true

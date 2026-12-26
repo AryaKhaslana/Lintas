@@ -36,6 +36,10 @@ pub enum AdbError {
     CommandFailed { args: Vec<String>, stderr: String },
     DigestMismatch { expected: String, actual: String },
     InvalidSerial(String),
+    SerialMismatch { expected: String, actual: String },
+    InvalidWirelessEndpoint(String),
+    PairingFailed(String),
+    InsecureAdbKeyPermissions { path: PathBuf, mode: u32 },
     Path(AdbPathError),
 }
 
@@ -65,6 +69,20 @@ impl fmt::Display for AdbError {
                 write!(f, "SHA-256 mismatch: expected {expected}, got {actual}")
             }
             Self::InvalidSerial(msg) => write!(f, "invalid device serial: {msg}"),
+            Self::SerialMismatch { expected, actual } => write!(
+                f,
+                "wireless verification failed: expected device serial {expected}, got {actual}"
+            ),
+            Self::InvalidWirelessEndpoint(msg) => {
+                write!(f, "invalid wireless endpoint: {msg}")
+            }
+            Self::PairingFailed(msg) => write!(f, "wireless TLS pairing failed: {msg}"),
+            Self::InsecureAdbKeyPermissions { path, mode } => write!(
+                f,
+                "adbkey {} has insecure permissions 0o{:o} (expected 0o600)",
+                path.display(),
+                mode
+            ),
             Self::Path(err) => write!(f, "unsafe path: {err}"),
         }
     }

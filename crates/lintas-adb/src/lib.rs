@@ -9,6 +9,7 @@ pub mod client;
 pub mod error;
 pub mod hash;
 pub mod path;
+pub mod wireless;
 
 pub use client::{
     find_system_adb_in_path, infer_transport_kind, parse_adb_devices_output, parse_adb_version,
@@ -18,6 +19,10 @@ pub use client::{
 pub use error::{AdbError, AdbPathError, Result};
 pub use hash::{sha256_hex_bytes, sha256_hex_file, verify_file_sha256};
 pub use path::{safe_destination_path, sanitize_remote_filename};
+pub use wireless::{
+    audit_adbkey_permissions, connect_wireless_verified, disconnect_wireless, pair_wireless_tls,
+    parse_mdns_services_output, validate_wireless_endpoint, MdnsEndpoint,
+};
 
 #[cfg(test)]
 mod tests {
@@ -108,5 +113,42 @@ R58M1234ABC            device usb:1-2 product:a52sxq model:SM_A528B device:a52sx
             validate_adb_binary_path(Path::new("relative/adb")),
             Err(AdbError::InvalidAdbPath { .. })
         ));
+    }
+
+    #[test]
+    fn validates_wireless_endpoints_and_parses_mdns_services() {
+        assert_eq!(
+            validate_wireless_endpoint("192.168.1.50", 37891).unwrap(),
+            "192.168.1.50:37891"
+        );
+        assert!(validate_wireless_endpoint("-bad-flag", 37891).is_err());
+        assert!(validate_wireless_endpoint("192.168.1.50", 0).is_err());
+
+        let mdns = "\
+List of discovered mdns services
+adb-R58M1234-xyz\t_adb-tls-connect._tcp\t192.168.1.50:41234
+adb-R58M1234-pair\t_adb-tls-pairing._tcp\t192.168.1.50:39811
+";
+        let eps = parse_mdns_services_output(mdns);
+        assert_eq!(eps.len(), 2);
+        assert_eq!(eps[0].host, "192.168.1.50");
+        assert_eq!(eps[0].port, 41234);
+        assert_eq!(eps[1].service_type, "_adb-tls-pairing._tcp");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audits_adbkey_unix_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = std::env::temp_dir().join(format!("lintas-adbkey-test-{}", std::process::id()));
+        fs::write(&p, b"fake-key").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            audit_adbkey_permissions(&p),
+            Err(AdbError::InsecureAdbKeyPermissions { .. })
+        ));
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(audit_adbkey_permissions(&p).is_ok());
+        let _ = fs::remove_file(&p);
     }
 }

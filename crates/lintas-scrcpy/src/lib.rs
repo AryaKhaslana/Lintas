@@ -5,10 +5,16 @@
 //!
 //! Owner: Arya
 
+pub mod control;
 pub mod error;
 pub mod protocol;
 pub mod session;
 
+pub use control::{
+    encode_control_event, encode_keycode, encode_scroll, encode_set_clipboard,
+    encode_set_display_power, encode_touch, read_device_message, ClipboardGuard, DeviceMessage,
+    KEYCODE_APP_SWITCH, KEYCODE_BACK, KEYCODE_HOME,
+};
 pub use error::{Result, ScrcpyError};
 pub use protocol::{
     generate_scid, read_audio_header, read_audio_packet, read_device_meta, read_dummy_byte,
@@ -156,5 +162,50 @@ mod tests {
         );
         assert!(streams.audio_stream.is_none());
         server.join().unwrap();
+    }
+
+    #[test]
+    fn encodes_touch_nav_display_power_and_clipboard_messages() {
+        use lintas_core::ControlEvent;
+
+        let touch = encode_control_event(&ControlEvent::PointerDown { x: 0.5, y: 0.5 }, 1080, 2400);
+        assert_eq!(touch.len(), 1);
+        assert_eq!(touch[0].len(), 32);
+        assert_eq!(touch[0][0], control::MSG_INJECT_TOUCH_EVENT);
+
+        let nav = encode_control_event(&ControlEvent::NavBack, 1080, 2400);
+        assert_eq!(nav.len(), 2);
+        assert_eq!(nav[0][0], control::MSG_INJECT_KEYCODE);
+
+        let power = encode_control_event(&ControlEvent::SetScreenPower { on: false }, 1080, 2400);
+        assert_eq!(power, vec![vec![control::MSG_SET_DISPLAY_POWER, 0]]);
+
+        let clip = encode_set_clipboard(42, true, "hello").unwrap();
+        assert_eq!(clip[0], control::MSG_SET_CLIPBOARD);
+        assert_eq!(&clip[14..], b"hello");
+
+        let too_big = "a".repeat(lintas_core::MAX_CLIPBOARD_BYTES + 1);
+        assert!(matches!(
+            encode_set_clipboard(1, false, &too_big),
+            Err(ScrcpyError::PacketTooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn clipboard_guard_normalizes_crlf_and_suppresses_echo_within_500ms() {
+        use std::time::{Duration, Instant};
+
+        let mut guard = ClipboardGuard::new();
+        let t0 = Instant::now();
+        assert_eq!(
+            guard.should_propagate("line1\r\nline2", t0).as_deref(),
+            Some("line1\nline2")
+        );
+        assert!(guard
+            .should_propagate("line1\nline2", t0 + Duration::from_millis(200))
+            .is_none());
+        assert!(guard
+            .should_propagate("line1\nline2", t0 + Duration::from_millis(600))
+            .is_some());
     }
 }

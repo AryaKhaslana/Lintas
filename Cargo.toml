@@ -19,6 +19,8 @@ rust-version = "1.80"
 
 [workspace.dependencies]
 getrandom = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustix = { version = "0.38", features = ["fs"] }
 sha2 = "0.10"
 zeroize = { version = "1.8", features = ["zeroize_derive"] }
 lintas-core = { path = "crates/lintas-core" }

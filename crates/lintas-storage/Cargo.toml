@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 lintas-core.workspace = true
+rusqlite.workspace = true
 
 [lints]
 workspace = true

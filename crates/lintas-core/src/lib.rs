@@ -7,6 +7,9 @@ use std::fmt;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
+pub mod transport;
+pub use transport::{SwitchDecision, UsbFallbackDebouncer};
+
 pub const MAX_CLIPBOARD_BYTES: usize = 256 * 1024;
 pub const USB_FALLBACK_DEBOUNCE_MS: u64 = 2_000;
 pub const CLIPBOARD_SUPPRESSION_WINDOW_MS: u64 = 500;
