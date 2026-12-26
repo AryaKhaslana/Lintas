@@ -18,6 +18,8 @@ repository = "https://github.com/AryaKhaslana/Lintas"
 rust-version = "1.80"
 
 [workspace.dependencies]
+getrandom = "0.2"
+sha2 = "0.10"
 zeroize = { version = "1.8", features = ["zeroize_derive"] }
 lintas-core = { path = "crates/lintas-core" }
 lintas-adb = { path = "crates/lintas-adb" }

@@ -1,69 +1,30 @@
 #![forbid(unsafe_code)]
 
-//! ADB transport, pinned SHA-256 downloader (Windows), system `adb` discovery (Linux/NixOS),
-//! wireless TLS pairing via `stdin`, and safe binary `adb sync` file transfer.
+//! ADB transport, pinned SHA-256 verification, system `adb` discovery (Linux/NixOS & Windows),
+//! loopback-only `adb forward` lifecycle, and safe path sanitization.
 //!
 //! Owner: Arya
 
-use std::path::Path;
+pub mod client;
+pub mod error;
+pub mod hash;
+pub mod path;
 
-const WINDOWS_RESERVED_NAMES: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AdbPathError {
-    Empty,
-    ContainsNullByte,
-    PathTraversal,
-    AbsolutePathRejected,
-}
-
-/// Sanitizes a single remote filename for safe writing on both Windows and Linux.
-pub fn sanitize_remote_filename(raw: &str) -> Result<String, AdbPathError> {
-    if raw.contains('\0') {
-        return Err(AdbPathError::ContainsNullByte);
-    }
-    if raw.starts_with('/') || raw.starts_with('\\') {
-        return Err(AdbPathError::AbsolutePathRejected);
-    }
-    if raw == "." || raw == ".." || raw.contains('/') || raw.contains('\\') {
-        return Err(AdbPathError::PathTraversal);
-    }
-
-    let mut cleaned: String = raw
-        .chars()
-        .map(|c| match c {
-            ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            _ => c,
-        })
-        .collect();
-
-    while cleaned.ends_with('.') || cleaned.ends_with(' ') {
-        cleaned.pop();
-    }
-
-    if cleaned.is_empty() {
-        return Err(AdbPathError::Empty);
-    }
-
-    let stem_upper = Path::new(&cleaned)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&cleaned)
-        .to_ascii_uppercase();
-
-    if WINDOWS_RESERVED_NAMES.contains(&stem_upper.as_str()) {
-        cleaned.insert(0, '_');
-    }
-
-    Ok(cleaned)
-}
+pub use client::{
+    find_system_adb_in_path, infer_transport_kind, parse_adb_devices_output, parse_adb_version,
+    validate_adb_binary_path, AdbClient, AdbDeviceRaw, AdbDeviceStatus, AdbVersion, ForwardGuard,
+    MIN_PLATFORM_TOOLS_MAJOR,
+};
+pub use error::{AdbError, AdbPathError, Result};
+pub use hash::{sha256_hex_bytes, sha256_hex_file, verify_file_sha256};
+pub use path::{safe_destination_path, sanitize_remote_filename};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lintas_core::TransportKind;
+    use std::fs;
+    use std::path::Path;
 
     #[test]
     fn sanitizes_windows_reserved_and_illegal_names() {
@@ -78,8 +39,74 @@ mod tests {
             Err(AdbPathError::PathTraversal)
         );
         assert_eq!(
+            sanitize_remote_filename("dir/nested.txt"),
+            Err(AdbPathError::PathTraversal)
+        );
+        assert_eq!(
+            sanitize_remote_filename("bad\0name.txt"),
+            Err(AdbPathError::ContainsNullByte)
+        );
+        assert_eq!(
             sanitize_remote_filename("/etc/passwd"),
             Err(AdbPathError::AbsolutePathRejected)
         );
+    }
+
+    #[test]
+    fn parses_platform_tools_version_output() {
+        let sample = "\
+Android Debug Bridge version 1.0.41
+Version 35.0.2-12147458
+Installed as /usr/bin/adb
+";
+        let v = parse_adb_version(sample).unwrap();
+        assert_eq!(v.major, 35);
+        assert_eq!(v.minor, 0);
+        assert_eq!(v.patch, 2);
+        assert!(v.major >= MIN_PLATFORM_TOOLS_MAJOR);
+    }
+
+    #[test]
+    fn parses_adb_devices_and_detects_linux_udev_permission_error() {
+        let sample = "\
+* daemon not running; starting now at tcp:5037
+* daemon started successfully
+List of devices attached
+R58M1234ABC            device usb:1-2 product:a52sxq model:SM_A528B device:a52sxq transport_id:1
+192.168.1.44:37891     device product:umi model:Mi_10 device:umi transport_id:2
+????????????           no permissions (user in plugdev group; are your udev rules wrong?) usb:1-3 transport_id:3
+";
+        let devs = parse_adb_devices_output(sample);
+        assert_eq!(devs.len(), 3);
+        assert_eq!(devs[0].status, AdbDeviceStatus::Device);
+        assert_eq!(devs[0].transport_kind, TransportKind::Usb);
+        assert_eq!(devs[0].model.as_deref(), Some("SM_A528B"));
+        assert_eq!(devs[1].transport_kind, TransportKind::WirelessTls);
+        assert_eq!(devs[2].status, AdbDeviceStatus::NoPermissions);
+    }
+
+    #[test]
+    fn verifies_sha256_and_rejects_tampered_file() {
+        let tmp =
+            std::env::temp_dir().join(format!("lintas-sha256-test-{}.bin", std::process::id()));
+        fs::write(&tmp, b"lintas-scrcpy-jar-test").unwrap();
+        let digest = sha256_hex_bytes(b"lintas-scrcpy-jar-test");
+        assert_eq!(verify_file_sha256(&tmp, &digest).unwrap(), digest);
+        assert!(matches!(
+            verify_file_sha256(
+                &tmp,
+                "0000000000000000000000000000000000000000000000000000000000000000"
+            ),
+            Err(AdbError::DigestMismatch { .. })
+        ));
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn rejects_relative_adb_binary_path() {
+        assert!(matches!(
+            validate_adb_binary_path(Path::new("relative/adb")),
+            Err(AdbError::InvalidAdbPath { .. })
+        ));
     }
 }

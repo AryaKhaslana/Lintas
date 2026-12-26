@@ -6,6 +6,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+getrandom.workspace = true
+lintas-adb.workspace = true
 lintas-core.workspace = true
 
 [lints]
