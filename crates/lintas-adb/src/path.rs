@@ -23,6 +23,7 @@ pub fn sanitize_remote_filename(raw: &str) -> std::result::Result<String, AdbPat
         .chars()
         .map(|c| match c {
             ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
             _ => c,
         })
         .collect();
@@ -35,13 +36,14 @@ pub fn sanitize_remote_filename(raw: &str) -> std::result::Result<String, AdbPat
         return Err(AdbPathError::Empty);
     }
 
-    let stem_upper = Path::new(&cleaned)
-        .file_stem()
-        .and_then(|s| s.to_str())
+    // Windows treats any filename whose base before the FIRST dot is reserved (e.g. `CON.tar.gz`) as a device.
+    let first_label_upper = cleaned
+        .split('.')
+        .next()
         .unwrap_or(&cleaned)
         .to_ascii_uppercase();
 
-    if WINDOWS_RESERVED_NAMES.contains(&stem_upper.as_str()) {
+    if WINDOWS_RESERVED_NAMES.contains(&first_label_upper.as_str()) {
         cleaned.insert(0, '_');
     }
 

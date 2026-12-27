@@ -82,6 +82,10 @@ impl Drop for ScrcpySession {
 }
 
 /// Connects to the `127.0.0.1:<port>` forwarded scrcpy sockets and parses the v3 handshake headers.
+///
+/// Protocol order (matches `scrcpy-server` v3 `DesktopConnection.open()`):
+/// 1. Connect ALL enabled sockets first (`video` + dummy byte -> `audio` -> `control`).
+/// 2. Only AFTER every socket is accepted does `scrcpy-server` write `device_meta` and codec headers.
 pub fn connect_forwarded_streams(
     local_port: u16,
     config: &ScrcpyLaunchConfig,
@@ -89,31 +93,48 @@ pub fn connect_forwarded_streams(
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, local_port));
     let deadline = Instant::now() + Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
 
-    let mut device_meta = None;
     let mut first_socket_done = false;
-    let mut video_header = None;
     let mut video_stream = None;
-    let mut audio_header = None;
     let mut audio_stream = None;
     let mut control_stream = None;
 
+    // Phase 1: Accept all enabled sockets before reading any metadata (avoids real-device deadlock).
     if config.video_enabled {
-        let mut s = connect_first_socket_with_dummy(addr, deadline)?;
+        video_stream = Some(connect_first_socket_with_dummy(addr, deadline)?);
         first_socket_done = true;
-        device_meta = Some(read_device_meta(&mut s)?);
-        video_header = Some(read_video_header(&mut s)?);
-        s.set_read_timeout(None)?;
-        video_stream = Some(s);
     }
 
     if config.audio_enabled {
-        let mut s = if !first_socket_done {
-            let s = connect_first_socket_with_dummy(addr, deadline)?;
+        let s = if !first_socket_done {
             first_socket_done = true;
-            s
+            connect_first_socket_with_dummy(addr, deadline)?
         } else {
             connect_secondary_socket(addr, deadline)?
         };
+        audio_stream = Some(s);
+    }
+
+    if config.control_enabled {
+        let s = if !first_socket_done {
+            connect_first_socket_with_dummy(addr, deadline)?
+        } else {
+            connect_secondary_socket(addr, deadline)?
+        };
+        control_stream = Some(s);
+    }
+
+    // Phase 2: Read 64-byte device_meta from the FIRST connected socket, then stream codec headers.
+    let mut device_meta = None;
+    let mut video_header = None;
+    let mut audio_header = None;
+
+    if let Some(ref mut s) = video_stream {
+        device_meta = Some(read_device_meta(s)?);
+        video_header = Some(read_video_header(s)?);
+        s.set_read_timeout(None)?;
+    }
+
+    if let Some(mut s) = audio_stream.take() {
         if device_meta.is_none() {
             device_meta = Some(read_device_meta(&mut s)?);
         }
@@ -126,17 +147,11 @@ pub fn connect_forwarded_streams(
         }
     }
 
-    if config.control_enabled {
-        let mut s = if !first_socket_done {
-            connect_first_socket_with_dummy(addr, deadline)?
-        } else {
-            connect_secondary_socket(addr, deadline)?
-        };
+    if let Some(ref mut s) = control_stream {
         if device_meta.is_none() {
-            device_meta = Some(read_device_meta(&mut s)?);
+            device_meta = Some(read_device_meta(s)?);
         }
         s.set_read_timeout(None)?;
-        control_stream = Some(s);
     }
 
     Ok(ConnectedStreams {

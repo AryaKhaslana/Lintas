@@ -13,7 +13,7 @@ use crate::client::AdbClient;
 use crate::error::{AdbError, AdbPathError, Result};
 use crate::path::{safe_destination_path, sanitize_remote_filename};
 use lintas_core::MIN_DISK_HEADROOM_BYTES;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -152,8 +152,11 @@ impl AdbSyncSession {
     ) -> Result<Vec<RemoteFileEntry>> {
         let mut all = Vec::new();
         for folder in folders {
-            if let Ok(mut items) = self.list_dir(folder) {
-                all.append(&mut items);
+            match self.list_dir(folder) {
+                Ok(mut items) => all.append(&mut items),
+                // Propagate broken TCP connections instead of silently returning an empty list.
+                Err(AdbError::Io(err)) => return Err(AdbError::Io(err)),
+                Err(_) => {}
             }
         }
         all.sort_by(|a, b| b.mtime.cmp(&a.mtime).then_with(|| a.name.cmp(&b.name)));
@@ -255,6 +258,7 @@ impl AdbSyncSession {
             });
         }
 
+        let max_allowed_bytes = available_disk_bytes.saturating_sub(MIN_DISK_HEADROOM_BYTES);
         let remote_name = remote_path
             .rsplit('/')
             .next()
@@ -263,10 +267,21 @@ impl AdbSyncSession {
         let base_dest = safe_destination_path(dest_dir, remote_name)?;
         let part_path = make_part_path(&base_dest);
 
+        // Refuse pre-existing symlink at `.lintas.part`; remove regular stale `.part` before `create_new`.
+        if let Ok(meta) = fs::symlink_metadata(&part_path) {
+            if meta.file_type().is_symlink() {
+                return Err(AdbError::Path(AdbPathError::SymlinkRejected));
+            }
+            fs::remove_file(&part_path)?;
+        }
+
         write_sync_req(&mut self.stream, b"RECV", remote_path.as_bytes())?;
 
         let result = (|| -> Result<PathBuf> {
-            let mut out = File::create(&part_path)?;
+            let mut out = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&part_path)?;
             let mut received: u64 = 0;
 
             loop {
@@ -284,10 +299,18 @@ impl AdbSyncSession {
                             "DATA chunk exceeds safety cap".into(),
                         ));
                     }
+                    let next_total = received.saturating_add(len as u64);
+                    // Enforce disk headroom continuously during streaming even if STAT lied.
+                    if next_total > max_allowed_bytes {
+                        return Err(AdbError::InsufficientDiskSpace {
+                            required_bytes: next_total.saturating_add(MIN_DISK_HEADROOM_BYTES),
+                            available_bytes: available_disk_bytes,
+                        });
+                    }
                     let mut buf = vec![0u8; len];
                     self.stream.read_exact(&mut buf)?;
                     out.write_all(&buf)?;
-                    received += len as u64;
+                    received = next_total;
                     on_progress(received, st.size);
                 } else if id == b"DONE" {
                     break;
@@ -309,6 +332,11 @@ impl AdbSyncSession {
             drop(out);
 
             let final_path = next_non_colliding_path(&base_dest);
+            if let Ok(meta) = fs::symlink_metadata(&final_path) {
+                if meta.file_type().is_symlink() {
+                    return Err(AdbError::Path(AdbPathError::SymlinkRejected));
+                }
+            }
             fs::rename(&part_path, &final_path)?;
             Ok(final_path)
         })();

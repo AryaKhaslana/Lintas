@@ -45,10 +45,14 @@ mod tests {
     #[test]
     fn sanitizes_windows_reserved_and_illegal_names() {
         assert_eq!(sanitize_remote_filename("CON.txt").unwrap(), "_CON.txt");
+        assert_eq!(
+            sanitize_remote_filename("CON.tar.gz").unwrap(),
+            "_CON.tar.gz"
+        );
         assert_eq!(sanitize_remote_filename("nul").unwrap(), "_nul");
         assert_eq!(
-            sanitize_remote_filename("foto:1?.jpg. ").unwrap(),
-            "foto_1_.jpg"
+            sanitize_remote_filename("foto:1?\t\n.jpg. ").unwrap(),
+            "foto_1___.jpg"
         );
         assert_eq!(
             sanitize_remote_filename(".."),

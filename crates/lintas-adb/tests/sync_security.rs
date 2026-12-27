@@ -223,3 +223,52 @@ fn rejects_zip_slip_entries_and_apk_flag_injection() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn aborts_pull_and_cleans_part_file_when_stream_exceeds_disk_headroom() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        assert_eq!(read_adb_cmd(&mut s), "host:transport:LIE123");
+        s.write_all(b"OKAY").unwrap();
+        assert_eq!(read_adb_cmd(&mut s), "sync:");
+        s.write_all(b"OKAY").unwrap();
+
+        // Server lies in STAT (claims 5 bytes), then streams 128 bytes.
+        let (id, _) = read_sync_req(&mut s);
+        assert_eq!(&id, b"STAT");
+        s.write_all(b"STAT").unwrap();
+        s.write_all(&0o100_644u32.to_le_bytes()).unwrap();
+        s.write_all(&5u32.to_le_bytes()).unwrap();
+        s.write_all(&2000u32.to_le_bytes()).unwrap();
+
+        let (id, _) = read_sync_req(&mut s);
+        assert_eq!(&id, b"RECV");
+        let _ = s.write_all(b"DATA");
+        let _ = s.write_all(&128u32.to_le_bytes());
+        let _ = s.write_all(&[0xAB; 128]);
+    });
+
+    let tmp_dir = std::env::temp_dir().join(format!("lintas-diskcap-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+
+    let mut sync = AdbSyncSession::connect_on_port(port, "LIE123").unwrap();
+    let cancel = AtomicBool::new(false);
+    let err = sync.pull_file(
+        "/sdcard/Download/bomb.bin",
+        &tmp_dir,
+        MIN_DISK_HEADROOM_BYTES + 20,
+        &cancel,
+        |_, _| {},
+    );
+    assert!(matches!(err, Err(AdbError::InsufficientDiskSpace { .. })));
+    assert!(!tmp_dir.join("bomb.bin.lintas.part").exists());
+    assert!(!tmp_dir.join("bomb.bin").exists());
+
+    drop(sync);
+    server.join().unwrap();
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

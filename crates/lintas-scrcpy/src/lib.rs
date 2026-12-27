@@ -68,9 +68,15 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
 
         let server = thread::spawn(move || {
-            // 1. Video socket: dummy byte + 64B device name + H.264 header + SPS config + IDR keyframe
+            // Exact scrcpy-server v3.1 DesktopConnection.open() order:
+            // 1. Accept video -> write dummy byte immediately.
+            // 2. Accept audio -> accept control.
+            // 3. ONLY AFTER all 3 sockets are accepted, send device_meta + codec headers.
             let (mut vid, _) = listener.accept().unwrap();
             vid.write_all(&[0u8]).unwrap();
+            let (mut aud, _) = listener.accept().unwrap();
+            let (_ctrl, _) = listener.accept().unwrap();
+
             let mut name = [0u8; 64];
             name[..11].copy_from_slice(b"Pixel 7 Pro");
             vid.write_all(&name).unwrap();
@@ -91,16 +97,12 @@ mod tests {
             vid.write_all(&(idr.len() as u32).to_be_bytes()).unwrap();
             vid.write_all(&idr).unwrap();
 
-            // 2. Audio socket: Opus codec header + 1 packet
-            let (mut aud, _) = listener.accept().unwrap();
+            // Audio header + 1 Opus packet
             aud.write_all(&CODEC_ID_OPUS.to_be_bytes()).unwrap();
             let opus = [0xfc, 0xff, 0xfe];
             aud.write_all(&20_000u64.to_be_bytes()).unwrap();
             aud.write_all(&(opus.len() as u32).to_be_bytes()).unwrap();
             aud.write_all(&opus).unwrap();
-
-            // 3. Control socket
-            let (_ctrl, _) = listener.accept().unwrap();
         });
 
         let cfg = ScrcpyLaunchConfig::new_random(QualityPreset::Low, true, true).unwrap();
@@ -141,16 +143,16 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut vid, _) = listener.accept().unwrap();
             vid.write_all(&[0u8]).unwrap();
+            let (mut aud, _) = listener.accept().unwrap();
+            let (_ctrl, _) = listener.accept().unwrap();
+
             vid.write_all(&[0u8; 64]).unwrap();
             vid.write_all(&CODEC_ID_H264.to_be_bytes()).unwrap();
             vid.write_all(&720u32.to_be_bytes()).unwrap();
             vid.write_all(&1600u32.to_be_bytes()).unwrap();
 
-            let (mut aud, _) = listener.accept().unwrap();
             aud.write_all(&AUDIO_DISABLED_BY_DEVICE.to_be_bytes())
                 .unwrap();
-
-            let (_ctrl, _) = listener.accept().unwrap();
         });
 
         let cfg = ScrcpyLaunchConfig::new_random(QualityPreset::Low, true, true).unwrap();

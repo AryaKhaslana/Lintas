@@ -36,17 +36,19 @@ pub fn redact_log_line_with_names(
             out = out.replace(name, "<REDACTED_DEVICE>");
         }
     }
-    out = redact_path_prefix(&out, "/home/", "/home/<REDACTED>");
-    out = redact_path_prefix(&out, "C:\\Users\\", "C:\\Users\\<REDACTED>");
+    out = redact_path_prefix_case_insensitive(&out, "/home/", "/home/<REDACTED>");
+    out = redact_path_prefix_case_insensitive(&out, "C:\\Users\\", "C:\\Users\\<REDACTED>");
+    out = redact_path_prefix_case_insensitive(&out, "C:/Users/", "C:/Users/<REDACTED>");
     out = redact_ipv4_addresses(&out);
     out = redact_mdns_tokens(&out);
     out
 }
 
-fn redact_path_prefix(input: &str, prefix: &str, replacement: &str) -> String {
+fn redact_path_prefix_case_insensitive(input: &str, prefix: &str, replacement: &str) -> String {
+    let prefix_lower = prefix.to_ascii_lowercase();
     let mut result = String::with_capacity(input.len());
     let mut rest = input;
-    while let Some(idx) = rest.find(prefix) {
+    while let Some(idx) = rest.to_ascii_lowercase().find(&prefix_lower) {
         result.push_str(&rest[..idx]);
         result.push_str(replacement);
         let after_prefix = &rest[idx + prefix.len()..];
@@ -99,7 +101,7 @@ fn redact_mdns_tokens(input: &str) -> String {
     input
         .split(' ')
         .map(|tok| {
-            if tok.contains("._adb-tls-") || tok.starts_with("adb-") && tok.contains("._tcp") {
+            if tok.contains("._adb-tls-") || (tok.contains("adb-") && tok.contains("._tcp")) {
                 "<REDACTED_MDNS>"
             } else {
                 tok
@@ -116,17 +118,22 @@ mod tests {
 
     #[test]
     fn redacts_home_paths_serials_ips_mdns_and_device_names() {
-        let raw = r#"serial=R58M999 name=HP-Pribadi ip=192.168.1.44:37891 mdns=adb-R58M-xyz._adb-tls-connect._tcp path=/home/wisesa/file.txt win=C:\Users\Fatih\AppData"#;
+        let raw = r#"serial=R58M999 name=HP-Pribadi ip=192.168.1.44:37891 mdns=adb-R58M-xyz._adb-tls-connect._tcp mdns2=adb-123._tcp path=/home/wisesa/file.txt win=C:\Users\Fatih\AppData win2=c:\users\Raka\Doc win3=C:/Users/Nadia/Log"#;
         let clean = redact_log_line_with_names(raw, &["R58M999"], &["HP-Pribadi"]);
         assert!(!clean.contains("R58M999"));
         assert!(!clean.contains("HP-Pribadi"));
         assert!(!clean.contains("192.168.1.44"));
         assert!(!clean.contains("adb-R58M-xyz"));
+        assert!(!clean.contains("adb-123"));
         assert!(!clean.contains("wisesa"));
         assert!(!clean.contains("Fatih"));
+        assert!(!clean.contains("Raka"));
+        assert!(!clean.contains("Nadia"));
         assert!(clean.contains("<REDACTED_IP>:37891"));
         assert!(clean.contains("/home/<REDACTED>/file.txt"));
         assert!(clean.contains(r"C:\Users\<REDACTED>\AppData"));
+        assert!(clean.contains(r"C:\Users\<REDACTED>\Doc"));
+        assert!(clean.contains("C:/Users/<REDACTED>/Log"));
     }
 
     #[test]

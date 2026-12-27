@@ -57,9 +57,14 @@ pub fn is_sensitive_linux_clipboard(mime_types: &[&str], hint_value: Option<&str
 
 pub fn default_ipc_socket_path() -> PathBuf {
     if let Some(runtime_dir) = env::var_os("XDG_RUNTIME_DIR") {
-        return PathBuf::from(runtime_dir).join("lintas.sock");
+        return PathBuf::from(runtime_dir)
+            .join("lintas")
+            .join("lintas.sock");
     }
-    env::temp_dir().join("lintas.sock")
+    let user = env::var("USER").unwrap_or_else(|_| "user".into());
+    env::temp_dir()
+        .join(format!("lintas-{user}"))
+        .join("lintas.sock")
 }
 
 #[derive(Debug)]
@@ -92,13 +97,20 @@ impl UnixIpcGuard {
             }
         }
 
-        // Remove stale socket file left by an unclean exit.
-        if socket_path.exists() {
+        // Reject symlink at socket path; remove only regular stale socket files (including broken ones).
+        if let Ok(meta) = fs::symlink_metadata(&socket_path) {
+            if meta.file_type().is_symlink() {
+                return Err("refusing to bind IPC socket over symlink".into());
+            }
             let _ = fs::remove_file(&socket_path);
         }
 
         if let Some(parent) = socket_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create ipc dir failed: {e}"))?;
+            // Lock private parent directory (e.g. `$XDG_RUNTIME_DIR/lintas`) to 0700 when not `/tmp` itself.
+            if parent != env::temp_dir() {
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
 
         let listener =
@@ -238,5 +250,15 @@ mod tests {
         let p = LinuxPlatform;
         let bytes = p.available_disk_bytes(&env::temp_dir()).unwrap();
         assert!(bytes > 0);
+    }
+
+    #[test]
+    fn refuses_to_bind_ipc_socket_over_symlink() {
+        use std::os::unix::fs::symlink;
+        let link = env::temp_dir().join(format!("lintas-ipc-sym-{}.sock", std::process::id()));
+        let _ = fs::remove_file(&link);
+        symlink("/tmp/nonexistent-target", &link).unwrap();
+        assert!(UnixIpcGuard::acquire(link.clone(), || {}).is_err());
+        let _ = fs::remove_file(&link);
     }
 }
